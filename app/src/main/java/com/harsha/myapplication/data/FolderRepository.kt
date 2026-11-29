@@ -23,6 +23,7 @@ object FolderRepository {
 
     private const val PREFS = "note_folders"
     private const val KEY = "folders"
+    private const val KEY_SEEDED = "defaults_seeded_v1"
 
     data class Entry(val name: String, val colorArgb: Int)
 
@@ -38,6 +39,27 @@ object FolderRepository {
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         folders = decode(p.getString(KEY, null))
+        seedDefaults(p)
+    }
+
+    /**
+     * Adds the default folders once. Afterwards they behave like any other folder, so a folder the
+     * user deletes stays deleted. A folder with the same name that already exists is left alone.
+     */
+    private fun seedDefaults(p: SharedPreferences) {
+        if (p.getBoolean(KEY_SEEDED, false)) return
+        val missing = DEFAULT_FOLDERS.filter { d -> folders.none { it.name.equals(d.name, ignoreCase = true) } }
+        folders = folders + missing.map { Entry(it.name, it.colorArgb) }
+        p.edit().putString(KEY, encode(folders)).putBoolean(KEY_SEEDED, true).apply()
+    }
+
+    /** Removes a folder (the notes in it are handled by [NotesRepository.deleteCategory]). */
+    @Synchronized
+    fun remove(name: String) {
+        val n = name.trim()
+        if (folders.none { it.name.equals(n, ignoreCase = true) }) return
+        folders = folders.filterNot { it.name.equals(n, ignoreCase = true) }
+        prefs?.edit()?.putString(KEY, encode(folders))?.apply()
     }
 
     /** Adds a folder (ignored when one with the same name already exists) and saves it. */

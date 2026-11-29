@@ -56,11 +56,11 @@ object NotesRepository {
         private set
 
     /**
-     * Built-in categories plus every category already used by a note.
+     * "Uncategorized" plus every category already used by a note.
      * Cached: recomputed only when [notes] changes, not on every read (it is read during composition).
      */
     private val categoriesState = derivedStateOf {
-        (DEFAULT_CATEGORIES + notes.map { it.category }).distinct()
+        (listOf(DEFAULT_CATEGORY) + notes.map { it.category }).distinct()
     }
     val categories: List<String>
         get() = categoriesState.value
@@ -75,6 +75,7 @@ object NotesRepository {
         atomicFile = AtomicFile(base)
 
         notes = readFromDisk(base).sortedByDescending { it.updatedAt }
+        migrateOldDefaultFolders(app)
         nextId = (notes.maxOfOrNull { it.id } ?: 0) + 1
         initialized = true
 
@@ -125,6 +126,41 @@ object NotesRepository {
         if (n.isEmpty() || n == old) return
         if (notes.none { it.category.equals(old, ignoreCase = true) }) return
         notes = notes.map { if (it.category.equals(old, ignoreCase = true)) it.copy(category = n) else it }
+        persist()
+    }
+
+    /**
+     * One-time: the old built-in folders "Study" and "Meeting" became "Personal Study" and
+     * "Meetings". Notes filed under the old names follow, so nothing ends up in a folder that no
+     * longer exists. ("Personal" was dropped; notes in it keep that name as a normal folder.)
+     */
+    private fun migrateOldDefaultFolders(app: Context) {
+        val prefs = app.getSharedPreferences("notes_meta", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("defaults_renamed_v1", false)) return
+        val renames = mapOf("study" to "Personal Study", "meeting" to "Meetings")
+        if (notes.any { it.category.lowercase() in renames }) {
+            notes = notes.map { n -> renames[n.category.lowercase()]?.let { n.copy(category = it) } ?: n }
+            persist()
+        }
+        prefs.edit().putBoolean("defaults_renamed_v1", true).apply()
+    }
+
+    /**
+     * Removes the folder [name] from every note in it. With [deleteNotes] the notes (and their
+     * images) are deleted; otherwise they become "Uncategorized" and keep their edit time.
+     */
+    fun deleteCategory(name: String, deleteNotes: Boolean) {
+        val inFolder = notes.filter { it.category.equals(name, ignoreCase = true) }
+        if (inFolder.isEmpty()) return
+        if (deleteNotes) {
+            val ids = inFolder.map { it.id }.toSet()
+            notes = notes.filterNot { it.id in ids }
+            inFolder.flatMap { it.images }.forEach { NoteImages.delete(it) }
+        } else {
+            notes = notes.map {
+                if (it.category.equals(name, ignoreCase = true)) it.copy(category = DEFAULT_CATEGORY) else it
+            }
+        }
         persist()
     }
 

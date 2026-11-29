@@ -5,8 +5,20 @@ import java.util.Date
 
 const val DEFAULT_CATEGORY = "Uncategorized"
 
-/** Categories offered before the user creates their own. */
-val DEFAULT_CATEGORIES = listOf(DEFAULT_CATEGORY, "Study", "Meeting", "Personal")
+/** A folder every user starts with. */
+data class DefaultFolder(val name: String, val colorArgb: Int)
+
+/**
+ * Folders created on first launch. Their colours are deliberately deeper than the pastel swatches
+ * offered for new folders (see FolderPalette / FolderEditPalette), and different from each other,
+ * so a default folder is never mistaken for one the user made. After the first launch they are
+ * ordinary folders: they can be renamed, recoloured and deleted.
+ */
+val DEFAULT_FOLDERS = listOf(
+    DefaultFolder("Personal Study", 0xFF5C6BC0.toInt()), // indigo
+    DefaultFolder("Meetings", 0xFF26A69A.toInt()),       // deep teal
+    DefaultFolder("Daily Text", 0xFFEF6C5B.toInt()),     // coral
+)
 
 /**
  * A saved note. Immutable; every edit produces a new copy.

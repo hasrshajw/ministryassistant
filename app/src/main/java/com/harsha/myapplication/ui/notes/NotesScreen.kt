@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Stadium
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Inbox
@@ -80,7 +81,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.harsha.myapplication.*
-import com.harsha.myapplication.data.DEFAULT_CATEGORIES
 import com.harsha.myapplication.data.DEFAULT_CATEGORY
 import com.harsha.myapplication.data.FolderRepository
 import com.harsha.myapplication.data.NotesRepository
@@ -124,8 +124,6 @@ private fun buildFolderList(
         else if (existing.colorArgb == null && color != null) out[key] = existing.copy(colorArgb = color)
     }
     hosted.forEach { add(it.name, it.colorArgb) }
-    // Built-in categories, so every folder offered in the note editor also shows in the menu.
-    DEFAULT_CATEGORIES.forEach { add(it, null) }
     created.forEach { e ->
         val i = e.lastIndexOf(FOLDER_SEP)
         if (i > 0) add(e.substring(0, i), e.substring(i + 1).toIntOrNull())
@@ -202,6 +200,8 @@ fun NotesScreen(
     var showNewFolder by rememberSaveable { mutableStateOf(false) }
     var fabMenuOpen by rememberSaveable { mutableStateOf(false) }
     var editingFolder by remember { mutableStateOf<NotesFolder?>(null) }
+    var deletingFolder by remember { mutableStateOf<NotesFolder?>(null) }
+    var deletingNote by remember { mutableStateOf<NoteItem?>(null) }
 
     // Load the saved folders (and make sure the notes store is open). Both calls are no-ops after the first.
     val appContext = LocalContext.current
@@ -678,6 +678,7 @@ fun NotesScreen(
                                             row = row,
                                             folderColor = folderColors[row.folder.lowercase()] ?: colors.primary,
                                             onClick = { feedback.click(); onNoteClick(row.note) },
+                                            onDeleteClick = { deletingNote = row.note },
                                             // Cards glide to their new slot when search filters the list and
                                             // fade in/out instead of popping. The first screenful also staggers in.
                                             modifier = Modifier
@@ -728,8 +729,11 @@ fun NotesScreen(
         EditFolderDialog(
             folder = folder,
             existing = listOf(DEFAULT_CATEGORY) + allFolders.map { it.name }.filterNot { it.equals(folder.name, true) },
-            // Built-in categories are re-added by the app on every start, so only their colour is editable.
-            renameable = DEFAULT_CATEGORIES.none { it.equals(folder.name, ignoreCase = true) },
+            renameable = true,
+            onDelete = {
+                deletingFolder = folder
+                editingFolder = null
+            },
             onDismiss = { editingFolder = null },
             onSave = { newName, color ->
                 FolderRepository.update(folder.name, newName, color.toArgb())   // name + colour, saved to disk
@@ -743,6 +747,49 @@ fun NotesScreen(
                 }
                 editingFolder = null
                 onEditFolder(folder.name, newName, color.toArgb())
+            }
+        )
+    }
+
+    deletingFolder?.let { folder ->
+        val count = rows.count { it.folder.equals(folder.name, ignoreCase = true) }
+        DeleteFolderDialog(
+            folderName = folder.name,
+            noteCount = count,
+            onDismiss = { deletingFolder = null },
+            onConfirm = { deleteNotes ->
+                NotesRepository.deleteCategory(folder.name, deleteNotes)
+                FolderRepository.remove(folder.name)
+                createdFolders = createdFolders.filterNot {
+                    it.substringBeforeLast(FOLDER_SEP).equals(folder.name, ignoreCase = true)
+                }
+                if (drawerSelection.equals("folder:${folder.name}", ignoreCase = true)) {
+                    drawerSelection = "all"
+                }
+                deletingFolder = null
+            }
+        )
+    }
+
+    deletingNote?.let { note ->
+        AlertDialog(
+            onDismissRequest = { deletingNote = null },
+            shape = MaterialTheme.shapes.extraLarge,
+            icon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+            title = { Text("Delete this note?") },
+            text = { Text("\u201C${note.title}\u201D and its images will be deleted permanently.") },
+            dismissButton = {
+                TextButton(onClick = { deletingNote = null }, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        NotesRepository.delete(note.id)
+                        deletingNote = null
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Delete") }
             }
         )
     }
@@ -776,6 +823,7 @@ private fun NoteCard(
     row: NoteRow,
     folderColor: Color,
     onClick: () -> Unit,
+    onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -871,6 +919,18 @@ private fun NoteCard(
                         maxLines = 1,
                     )
                 }
+            }
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier.size(40.dp),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(
+                    Icons.Outlined.Delete,
+                    contentDescription = "Delete note ${row.note.title}",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
     }
@@ -1313,11 +1373,60 @@ private val FolderEditPalette = listOf(
     Color(0xFFB5BDB9), // grey
 )
 
+/** Asks what happens to the notes of a folder that is being deleted. */
+@Composable
+private fun DeleteFolderDialog(
+    folderName: String,
+    noteCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (deleteNotes: Boolean) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        icon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+        title = { Text("Delete \u201C$folderName\u201D?", style = typography.titleLargeEmphasized) },
+        text = {
+            Text(
+                when (noteCount) {
+                    0 -> "This folder is empty."
+                    1 -> "There is 1 note in this folder. What should happen to it?"
+                    else -> "There are $noteCount notes in this folder. What should happen to them?"
+                }
+            )
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (noteCount == 0) {
+                    TextButton(
+                        onClick = { onConfirm(false) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text("Delete folder") }
+                } else {
+                    TextButton(onClick = { onConfirm(false) }, shapes = ButtonDefaults.shapes()) {
+                        Text("Make uncategorised")
+                    }
+                    TextButton(
+                        onClick = { onConfirm(true) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(if (noteCount == 1) "Delete note too" else "Delete all notes too") }
+                }
+                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+            }
+        },
+    )
+}
+
 @Composable
 private fun EditFolderDialog(
     folder: NotesFolder,
     existing: List<String>,
     renameable: Boolean,
+    onDelete: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (name: String, color: Color) -> Unit,
 ) {
@@ -1386,6 +1495,16 @@ private fun EditFolderDialog(
                             }
                         }
                     }
+                }
+                TextButton(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.align(Alignment.Start),
+                ) {
+                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Delete folder")
                 }
             }
         },

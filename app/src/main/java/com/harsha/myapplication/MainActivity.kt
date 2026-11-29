@@ -719,7 +719,11 @@ fun MainAppScaffold() {
                                             // new note twice updates the same note. Do NOT close the screen here:
                                             // after saving, the editor switches to view mode and closes through onBack.
                                             onSave = { draft, existingId -> NotesRepository.save(draft, existingId) },
-                                            onBack = { showNoteEditor = false }
+                                            onBack = { showNoteEditor = false },
+                                            onDelete = { id ->
+                                                NotesRepository.delete(id)
+                                                showNoteEditor = false
+                                            }
                                         )
                                         4 -> AboutScreen(onBack = { showAbout = false })
                                         5 -> AppearanceSettingsScreen(onBack = { showAppearance = false })

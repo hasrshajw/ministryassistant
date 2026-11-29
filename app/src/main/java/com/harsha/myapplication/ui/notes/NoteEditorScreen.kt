@@ -116,7 +116,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import com.harsha.myapplication.*
-import com.harsha.myapplication.data.DEFAULT_CATEGORIES
 import com.harsha.myapplication.data.DEFAULT_CATEGORY
 import com.harsha.myapplication.data.FolderRepository
 import com.harsha.myapplication.data.NoteDraft
@@ -277,7 +276,7 @@ fun NoteEditorView(
     initialNote: NoteItem?,
     onSave: (draft: NoteDraft, existingId: Int?) -> NoteItem,
     onBack: () -> Unit,
-    categories: List<String> = DEFAULT_CATEGORIES,
+    categories: List<String> = listOf(DEFAULT_CATEGORY),
     /** Folder colours (ARGB) already stored by the host, keyed by folder name. */
     folderColors: Map<String, Int> = emptyMap(),
     /** Called when the user creates a folder in the "New folder" popup, so the host can store its colour. */
